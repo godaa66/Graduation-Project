@@ -1,0 +1,259 @@
+import math
+
+# --- Functions based on the paper's tables ---
+
+def K_values(p_psig, method, mist_eliminator, separation_type="general", D_p=None, rho_v=None, rho_l=None, mu_v=None):
+    """
+    Calculates the K value based on various methods.
+    """
+    p_psia = p_psig + 14.7
+
+    if p_psia < 0:
+        return 0.20
+
+    if method == "theoretical":
+        if D_p is None or rho_v is None or rho_l is None or mu_v is None:
+            print("Error: Theoretical method requires D_p, rho_v, rho_l, and mu_v.")
+            return None
+        
+        x_val = math.log((0.95 + 8 * rho_v * D_p**3 * (rho_l - rho_v)) / mu_v**2)
+        y_val = 8.411 - 2.243*x_val + 0.273*x_val**2 - 1.865e-2*x_val**3 + 5.201e-4*x_val**4
+        cd_val = math.exp(y_val)
+        k = math.sqrt((4 * 32.17 * D_p) / (3 * cd_val))
+        return k
+
+    if method == "york mist eliminator" and mist_eliminator:
+        if 1 <= p_psia <= 15:
+            return 0.1821 + 0.0029 * p_psia + 0.0460 * math.log(p_psia)
+        elif 15 < p_psia <= 40:
+            return 0.35
+        elif 40 < p_psia <= 5500:
+            return 0.430 - 0.023 * math.log(p_psia)
+        else:
+            print("out of limited pressure range for York method")
+            return None
+    elif method == "GPSA" and 0 <= p_psig <= 1500:
+        k_base = 0.35 - 0.01 * ((p_psig - 100) / 100)
+        if mist_eliminator:
+            if separation_type == "glycol_amine":
+                return k_base * 0.7
+            elif separation_type == "comperssor":
+                return k_base * 0.75
+            else:
+                return k_base
+        else:
+            return k_base / 2
+    
+    return None
+
+def hold_surge_time_value(service_type, personal, instrumentation):
+    """
+    Calculates holdup and surge times based on service and operational factors.
+    """
+    time_dict = {
+        "unit_feed_drum": (10, 5), "feed_to_colmun": (5, 3),
+        "feed_to_drum_with_pump": (5, 2), "feed_to_drum_with_without_pump": (2, 1),
+        "feed_to_fired_heater": (10, 3), "reflux_only": (3, 2),
+        "reflux_and_product": (4, 3), "column_bottoms_to_column": (5, 2),
+        "column_bottoms_to_drum_with_pump": (5, 2), "column_bottoms_to_drum_without_pump": (2, 1),
+        "column_bottoms_to_fired_boiler": (6.5, 3),
+        "compressor_scrubber": (10, 3), "fuel_gas_knockout_drum": (20, 10),
+        "flare_knockout_drum": (25, 15)
+    }
+    personal_factor = {"Experienced": 1.0, "Trained": 1.2, "InExperienced": 1.5}
+    instrumentation_factor = {"well_instrumented": 1.0, "standard_instrumented": 1.2, "poorly_instrumented": 1.5}
+    
+    if service_type in time_dict and personal in personal_factor and instrumentation in instrumentation_factor:
+        holdup, surge = time_dict[service_type]
+        factor = personal_factor[personal] * instrumentation_factor[instrumentation]
+        return holdup * factor, surge * factor
+    else:
+        print("Invalid input for service_type, personal, or instrumentation.")
+        return None, None
+
+def low_liq_level_value(D_ft, separator_type, p_psia):
+    """
+    Determines the minimum liquid level height.
+    """
+    if separator_type == "vertical":
+        if p_psia < 300:
+            return (15 if D_ft <= 8 else 6) / 12
+        else:
+            return 6 / 12
+    elif separator_type == "horizontal":
+        if D_ft <= 4: return 9 / 12
+        elif D_ft == 6: return 10 / 12
+        elif D_ft == 8: return 11 / 12
+        elif D_ft == 10: return 12 / 12
+        elif D_ft == 12: return 13 / 12
+        elif D_ft >= 16: return 15 / 12
+    return None
+
+def nozzel_d_ft(Q_l, Q_v, rho_l, rho_v):
+    """
+    Calculates the inlet nozzle diameter.
+    """
+    Q_m = Q_l + Q_v
+    lambda_liq = Q_l / (Q_l + Q_v)
+    rho_m = rho_l * lambda_liq + rho_v * (1 - lambda_liq)
+    d_n_ft = math.sqrt(4 * Q_m / (math.pi * 60 * math.sqrt(rho_m)))
+    return round(d_n_ft, 1)
+
+def LD_ratio(p_psig):
+    """
+    Provides L/D ratio guidelines.
+    """
+    if 0 < p_psig <= 250:
+        return 2.25
+    elif 250 < p_psig <= 500:
+        return 3.5
+    else:
+        return 5.0
+
+def area_fractio(h_d_ratio):
+    """
+    Converts H/D ratio to A/Atot ratio using a polynomial fit.
+    """
+    x = h_d_ratio
+    a, b, c, d, e, f, g, h, i = 4.755930e-5, 3.924091, 0.174875, -6.358805, 5.668973, 4.018448, -4.916411, -1.801705, -0.145348
+    return (a + c * x + e * x**2 + g * x**3 + i * x**4) / (1.0 + b * x + d * x**2 + f * x + x**4)
+
+def hight_fraction(a_atot_ratio):
+    """
+    Converts A/Atot ratio to H/D ratio using a polynomial fit.
+    """
+    x = a_atot_ratio
+    a, b, c, d, e, f, g, h, i = 0.00153756, 26.787101, 3.299201, -22.923932, 24.353518, -14.844824, -36.999375, 10.529572, 9.892851
+    return (a + c * x + e * x**2 + g * x**3 + i * x**4) / (1.0 + b * x + d * x**2 + f * x + x**4)
+
+def wall_thickness(p_design, D_in, material, joint_weld_type, head_type):
+    """
+    Calculates the vessel wall and head thickness.
+    """
+    material_allstress = {"SA516-70": 17500, "SA516-60": 16600, "SA516-55": 15500, "SA240-304": 18700, "SA240-316": 18700, "SA285-C": 15000}
+    joint_weld_eff = {"spot_examined": 0.85, "100%_Xray": 1}
+    S = material_allstress.get(material, 17500)
+    E = joint_weld_eff.get(joint_weld_type, 0.85)
+    t_c = 0.125
+    t_shell = ((p_design * D_in) / (2 * S * E - 1.2 * p_design)) + t_c
+    if head_type == "elliptical":
+        t_head = ((p_design * D_in) / (2 * S * E - 0.2 * p_design)) + t_c
+    elif head_type == "hemispherical":
+        t_head = ((p_design * D_in) / (4 * S * E - 0.4 * p_design)) + t_c
+    else:
+        t_head = ((0.885 * p_design * D_in) / (S * E - 0.1 * p_design)) + t_c
+    return max(t_shell, t_head)
+
+def surface_area(D_ft, L_ft, head_type):
+    """
+    Calculates the total surface area of the vessel.
+    """
+    head_area_factors = {"elliptical": 1.09, "hemispherical": 1.571, "dished": 0.842}
+    D_in = D_ft * 12
+    L_in = L_ft * 12
+    A_shell_in2 = math.pi * D_in * L_in
+    A_head_in2 = head_area_factors.get(head_type, 1.09) * (D_in**2)
+    A_tot_in2 = A_shell_in2 + (2 * A_head_in2)
+    return A_tot_in2
+
+def vessel_weight(thickness_in, total_area_in2):
+    """
+    Calculates the approximate vessel weight.
+    """
+    return 490 * (thickness_in / 12) * (total_area_in2 / 144)
+
+def head_types(D_ft, p_psig):
+    """
+    Selects the head type based on diameter and pressure.
+    """
+    if D_ft < 15 and p_psig > 100:
+        return "elliptical"
+    elif D_ft > 15:
+        return "hemispherical"
+    else:
+        return "dished"
+
+# --- Main function to run the complete design process ---
+
+def main_separator_design():
+    """
+    Executes the full horizontal separator design procedure from the paper.
+    """
+    # Example input values from the paper's example
+    Wv = 145600
+    Wl = 46100
+    rhov = 4.01
+    rhol = 38.83
+    p_psig = 975
+    p_psia = 989.7 # 975 + 14.7
+
+    min_weight = float('inf')
+    optimal_design = {}
+
+    print("Starting iterative design process...")
+    
+    # Iterative loop to find the optimal diameter
+    for D_ft in [4.0, 4.5, 5.0, 5.5, 6.0, 6.5, 7.0, 7.5, 8.0, 8.5, 9.0]:
+        print(f"\n- Testing Diameter: {D_ft} ft")
+        
+        # 1. Calculate flow rates and terminal velocity
+        Qv_ft3s = Wv / (3600 * rhov)
+        Ql_ft3min = Wl / 60 / rhol
+        
+        Ut = K_values(p_psig, method="GPSA", mist_eliminator=False) * math.sqrt((rhol - rhov) / rhov)
+        Uv = 0.75 * Ut
+
+        # 2. Calculate holdup and surge volumes (simplified from Table 2)
+        holdup_time = 10
+        surge_time = 5
+        Vh = holdup_time * Ql_ft3min
+        Vs = surge_time * Ql_ft3min
+        
+        # 3. Calculate areas
+        At = math.pi / 4 * D_ft**2
+        h_lll = low_liq_level_value(D_ft, "horizontal", p_psia)
+        A_lll = area_fractio(h_lll / D_ft) * At
+        
+        Hv_ft = max(0.2 * D_ft, 2.0)
+        A_v = area_fractio(Hv_ft / D_ft) * At
+        
+        # 4. Calculate required length
+        L_holdup = (Vh + Vs) / (At - A_v - A_lll)
+        L_separation = (Qv_ft3s / A_v) * (Hv_ft / Uv)
+        L = max(L_holdup, L_separation)
+
+        ld_ratio = L / D_ft
+
+        # 5. Check L/D ratio against guidelines
+        if not (1.5 <= ld_ratio <= 6.0):
+            print(f"  - L/D ratio {ld_ratio:.2f} is outside the acceptable range (1.5-6.0). Skipping.")
+            continue
+        
+        # 6. Select head type and calculate weight
+        head_type = head_types(D_ft, p_psig)
+        thickness_in = wall_thickness(p_psig, D_ft * 12, "SA516-70", "spot_examined", head_type)
+        total_area_in2 = surface_area(D_ft, L, head_type)
+        weight = vessel_weight(thickness_in, total_area_in2)
+
+        print(f"  - L/D Ratio: {ld_ratio:.2f} | Calculated Weight: {weight:.2f} lb")
+
+        # 7. Find the optimal design (minimum weight)
+        if weight < min_weight:
+            min_weight = weight
+            optimal_design = {
+                "Vessel Diameter (ft)": D_ft,
+                "Vessel Length (ft)": L,
+                "L/D Ratio": ld_ratio,
+                "Estimated Vessel Weight (lb)": weight,
+            }
+
+    print("\n--- Final Result ---")
+    if optimal_design:
+        for key, value in optimal_design.items():
+            print(f"{key}: {value:.2f}" if isinstance(value, (int, float)) else f"{key}: {value}")
+    else:
+        print("Could not find an optimal design within the specified criteria.")
+
+# Uncomment the line below to run the program
+if __name__ == '__main__':
+    main_separator_design()
